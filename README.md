@@ -4,7 +4,8 @@
 
 ### Long-running goals with fresh planners, scoped executors, and blind verification
 
-[![Codex Skill](https://img.shields.io/badge/Codex-Skill-111827?style=flat-square)](./skills/pev/SKILL.md)
+[![Codex Skill](https://img.shields.io/badge/Codex-Skill-111827?style=flat-square)](./codex/skills/pev/SKILL.md)
+[![Claude Code Skill](https://img.shields.io/badge/Claude_Code-Skill-D97757?style=flat-square)](./claude-code/skills/pev/SKILL.md)
 [![Architecture](https://img.shields.io/badge/Architecture-PEV-4F46E5?style=flat-square)](#architecture)
 [![State](https://img.shields.io/badge/run_state-OS_temp_only-16A34A?style=flat-square)](#ephemeral-state)
 [![Invocation](https://img.shields.io/badge/invocation-explicit_only-EA580C?style=flat-square)](#usage)
@@ -16,11 +17,16 @@
 
 ---
 
-`pev` is a Codex skill for complex implementation goals that should not be planned, executed, and approved by the same context. It keeps the primary Sol agent as a thin controller and creates a fresh isolated agent for each Planner, Executor, and Verifier role.
+`pev` is a skill for complex implementation goals that should not be planned, executed, and approved by the same context. It keeps the primary agent as a thin controller and creates a fresh isolated agent for each Planner, Executor, and Verifier role.
 
-The design has one hard completion rule:
+It ships in two runtime flavors from one shared design:
 
-> **No goal is complete until a fresh blind verifier proves every definition-of-done item from direct evidence.**
+- **[`codex/`](./codex/skills/pev/)** — for the Codex CLI. Invoked with `$pev`, targets `gpt-5.6-sol`, and manages a native Codex goal when available.
+- **[`claude-code/`](./claude-code/skills/pev/)** — for Claude Code. Invoked with `/pev`, routes roles to Opus subagents (Sonnet for mechanical units), and runs its own bounded loop since Claude Code's built-in `/goal` cannot be set programmatically.
+
+Both share the same contract: a thin controller, fresh role contexts, OS-temp-only state, dual product/controller gates, and a second fresh final verifier. The design has one hard completion rule:
+
+> **No goal is complete until a fresh blind verifier proves every definition-of-done item from direct evidence, and a second fresh final verifier confirms it from scratch.**
 
 ## Why PEV
 
@@ -82,7 +88,7 @@ Every role context is fresh. The Planner and Executor can never award rubric cre
 
 ## How the loop works
 
-1. `$pev` establishes or reuses the matching native Codex goal.
+1. Invocation (`$pev` on Codex, `/pev` on Claude Code) establishes or reuses the goal — a native Codex goal when available, otherwise a self-managed bounded run.
 2. A specification planner converts the objective into an immutable, machine-checkable rubric whose items all start unproven.
 3. A fresh Planner selects one bounded work unit.
 4. A fresh Executor implements that unit with effort matched to its risk.
@@ -91,7 +97,7 @@ Every role context is fresh. The Planner and Executor can never award rubric cre
 7. A candidate `PASS` triggers another fresh full-rubric verifier before completion.
 8. The Controller separately audits iteration, isolation, temp-state, and authorization records.
 
-The default limit is **6 iterations**. Users may select `1..10`; reaching the limit never becomes an automatic success or blocked claim.
+The default limit is **6 iterations** on Codex and **5** on Claude Code. Users may select `1..10`; reaching the limit never becomes an automatic success or blocked claim.
 
 Product quality and orchestration integrity are separate gates. PEV's iteration count, model routing, context isolation, and state bookkeeping never become product rubric items, so a Product Verifier cannot be anchored by internal workflow state.
 
@@ -100,7 +106,7 @@ Product quality and orchestration integrity are separate gates. PEV's iteration 
 Each invocation initializes a private directory through the operating system's secure temp mechanism:
 
 ```text
-<os-temp>/codex-pev-<random>/
+<os-temp>/codex-pev-<random>/        # claude-pev-<random>/ on Claude Code
 ├── goal.json
 ├── rubric.json
 ├── plan.json
@@ -120,56 +126,57 @@ This restriction applies to PEV's orchestration state. Product files explicitly 
 
 ## Installation
 
-### Skills CLI
-
-Install globally with automatic agent detection:
+### Codex
 
 ```bash
-npx skills add merttcetn/pev-loop -g
+mkdir -p ~/.codex/skills/pev
+rsync -a codex/skills/pev/ ~/.codex/skills/pev/
 ```
 
-Or select Codex explicitly:
+Or via the Skills CLI:
 
 ```bash
 npx skills add merttcetn/pev-loop -g --agent codex
 ```
 
-### Manual installation
+Codex discovers skill changes automatically in current releases. If the skill does not appear, restart the client.
+
+### Claude Code
 
 ```bash
-mkdir -p ~/.codex/skills/pev
-rsync -a skills/pev/ ~/.codex/skills/pev/
+mkdir -p ~/.claude/skills/pev
+rsync -a claude-code/skills/pev/ ~/.claude/skills/pev/
 ```
 
-Codex discovers skill changes automatically in current releases. If the skill does not appear, restart the client.
+The skill is invocation-gated (`disable-model-invocation: true`), so it runs only when you type `/pev`.
 
 ## Usage
 
-Skills are invoked with `$`, not a slash command:
+### Codex
+
+Skills are invoked with `$`:
 
 ```text
 $pev Migrate the API layer to TypeScript, preserve behavior, compile in
 strict mode without explicit any types, and keep the full test suite green.
 ```
 
-Set an iteration limit:
+Set an iteration limit with `max=8`, or apply another skill independently across roles with `using=$frontend-design`. When native goal tools are available, PEV establishes and manages the persistent goal programmatically; without them it runs the same bounded workflow but cannot promise automatic continuation.
+
+### Claude Code
+
+Invoke with a slash command:
 
 ```text
-$pev max=8 Replace the legacy cache without changing the public API.
+/pev Migrate the API layer to TypeScript, preserve behavior, compile in
+strict mode without explicit any types, and keep the full test suite green.
 ```
 
-Apply another skill independently across planning, execution, and verification:
-
-```text
-$pev using=$frontend-design Build the approved dashboard and verify it
-against the design requirements.
-```
-
-You do not need to enter `/goal` first. When native goal tools are available, PEV establishes and manages the persistent goal programmatically. Without goal support, it runs the same bounded workflow but cannot promise automatic continuation.
+Set an iteration limit with `--max 8`. Naming another skill in the task text (e.g. "…using /commit") folds its requirements into the rubric and passes it to every relevant role. Claude Code's built-in `/goal` is a transcript-only evaluator the model can't set programmatically, so PEV runs its own loop; you can optionally add `/goal` yourself as a seatbelt.
 
 ## Model policy
 
-PEV targets `gpt-5.6-sol` when available:
+**Codex** targets `gpt-5.6-sol` when available, routing effort by role risk:
 
 | Role | Default reasoning | Typical escalation |
 |---|---|---|
@@ -179,7 +186,15 @@ PEV targets `gpt-5.6-sol` when available:
 | Executor | Low or medium | Risky or cross-cutting implementation |
 | Verifier | High | xhigh for critical or irreversible work |
 
-Model availability differs by Codex environment. When an override is unavailable, isolation takes priority and the substitution must be disclosed.
+**Claude Code** routes by role to fixed tiers instead of a reasoning knob:
+
+| Role | Model |
+|---|---|
+| Controller | the main session (orchestration only) |
+| Planner / Plan reviewer / Verifier / Final verifier | `opus`, always fresh |
+| Executor | `opus`; `sonnet` only for mechanical units |
+
+In both runtimes, when a preferred model is unavailable, context isolation takes priority and the substitution must be disclosed. Haiku is never used for any role.
 
 ## Safety and limitations
 
@@ -196,10 +211,15 @@ Model availability differs by Codex environment. When an override is unavailable
 
 ```text
 pev-loop/
-├── skills/
-│   └── pev/
+├── codex/
+│   └── skills/pev/
 │       ├── SKILL.md
 │       ├── agents/openai.yaml
+│       ├── references/contracts.md
+│       └── scripts/init_run.py
+├── claude-code/
+│   └── skills/pev/
+│       ├── SKILL.md
 │       ├── references/contracts.md
 │       └── scripts/init_run.py
 ├── tests/
