@@ -1,0 +1,7 @@
+interface:
+  display_name: "PEV Loop"
+  short_description: "Blind planner-executor-verifier goal loop"
+  default_prompt: "Use $pev to complete this goal through isolated planner, executor, and verifier agents."
+
+policy:
+  allow_implicit_invocation: false
